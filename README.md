@@ -19,13 +19,7 @@ Se publica con GitHub Pages y no hay que instalar nada. Funciona en celular, tab
 
 ## Correrlo en tu compu
 
-Hace falta un servidor local (no alcanza con doble clic) para que cargue el mapa:
-
-```bash
-python3 -m http.server 8000
-```
-
-Después abrí http://localhost:8000.
+Es un demo que se puede abrir sin ninguna instalación
 
 ## Estructura del repo
 
