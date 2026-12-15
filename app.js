@@ -25,8 +25,8 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 
 const mem = {};
 const store = {
-  get(k, d) { try { const v = localStorage.getItem('nova:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return k in mem ? mem[k] : d; } },
-  set(k, v) { try { localStorage.setItem('nova:' + k, JSON.stringify(v)); } catch (e) { mem[k] = v; } },
+  get(k, d) { if (k in mem) return mem[k]; try { const v = localStorage.getItem('nova:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return k in mem ? mem[k] : d; } },
+  set(k, v) { try { localStorage.setItem('nova:' + k, JSON.stringify(v)); delete mem[k]; } catch (e) { mem[k] = v; if (!store.fullWarned) { store.fullWarned = true; toast('No hay espacio en el navegador: este cambio se pierde al cerrar la página.'); } } },
   del(k) { try { localStorage.removeItem('nova:' + k); } catch (e) { delete mem[k]; } }
 };
 
@@ -110,7 +110,7 @@ const getGroup = id => SAMPLE_GROUPS.find(g => g.id === id);
 /* ============ intros por sección ============ */
 const INTROS = {
   timer:{ic:'alarm', title:'Organizá tu sesión de estudio', sub:'Bloques de enfoque con pausas para rendir más.'},
-  calendario:{ic:'calendar_month', title:'Tus fechas importantes', sub:'Cargá exámenes y entregas y activá alarmas para no olvidarte.'},
+  calendario:{ic:'calendar_month', title:'Tus fechas importantes', sub:'Cargá exámenes y entregas y reuní todo en un solo lugar. Las alarmas llegan próximamente.'},
   foro:{ic:'groups', title:'Compartí tu opinión', sub:'Preguntá y respondé en el foro de tu materia.'},
   chat:{ic:'person_add', title:'Consultá a tus compañeros', sub:'Resolvé dudas con quien cursa lo mismo que vos.'},
   perfil:{ic:'person', title:'Personalizá tu perfil', sub:'Contanos qué estudiás y dónde.'},
@@ -222,6 +222,7 @@ S.registro = () => ({
     <div class="steps" role="img" aria-label="Paso 1 de 2"><i aria-current="step"></i><i></i></div>
     ${field('Mail','email',{type:'email',auto:'email',placeholder:'abcde@hijk.com'})}
     ${field('Contraseña (8 caracteres o más)','password',{type:'password',auto:'new-password',eye:true,min:8})}
+    <p class="hint">Es un demo: no uses una contraseña real. Se guarda solo en tu navegador y sin cifrar.</p>
     <label class="consent"><input type="checkbox" id="consent" name="consent"><span>Leí y acepto la <a class="link" href="#/privacidad">política de privacidad</a></span></label>
     <p class="form-error" id="err" role="alert"></p>
     <button class="btn btn--block" type="submit" id="reg-go" aria-disabled="true">Seguir</button>
@@ -324,10 +325,26 @@ S.menu = () => {
 const T = {min:null, phases:[], idx:0, endAt:0, left:0, running:false, paused:false, done:0, taskId:null, h:null};
 const MIN_MAX = 240;
 const unit = () => /[?&]rapido\b/.test(location.search) ? 1 : 60;
+function timerSave() {
+  if (!T.running) { uset('timer', null); return; }
+  uset('timer', {min:T.min, phases:T.phases, idx:T.idx, endAt:T.endAt, left:T.left, paused:T.paused, done:T.done, taskId:T.taskId});
+}
+function timerRestore() {
+  if (T.running) return null;
+  const sv = uget('timer', null); if (!sv) return null;
+  const ph = Array.isArray(sv.phases) ? sv.phases[sv.idx] : null;
+  const ok = ph && Number.isFinite(sv.endAt) && Number.isFinite(sv.left) && sv.min >= 1 && sv.min <= MIN_MAX;
+  if (ok && (sv.paused || sv.endAt > Date.now())) {
+    Object.assign(T, {min:sv.min, phases:sv.phases, idx:sv.idx, endAt:sv.endAt, left:sv.left, paused:!!sv.paused, done:sv.done || 0, taskId:sv.taskId || null, running:true});
+    return 'Retomamos tu sesión de estudio.';
+  }
+  uset('timer', null);
+  return ok ? 'Tu sesión anterior terminó mientras no estabas.' : null;
+}
 const hms = s => `${pad(Math.floor(s/3600))}:${pad(Math.floor(s%3600/60))}:${pad(s%60)}`;
 function timerStart(taskId) {
   T.phases = [{t:'foco', s:T.min*unit()}]; T.idx = 0; T.done = 0; if (taskId) T.taskId = taskId;
-  T.endAt = Date.now() + T.phases[0].s*1000; T.running = true; T.paused = false;
+  T.endAt = Date.now() + T.phases[0].s*1000; T.running = true; T.paused = false; timerSave();
 }
 function timerLeft() { return T.paused ? T.left : Math.max(0, Math.round((T.endAt - Date.now())/1000)); }
 function timerTick() {
@@ -336,13 +353,13 @@ function timerTick() {
     if (T.phases[T.idx].t === 'foco') T.done++;
     T.idx++;
     if (T.idx >= T.phases.length) { timerFinish(); return; }
-    T.endAt = Date.now() + T.phases[T.idx].s*1000;
+    T.endAt = Date.now() + T.phases[T.idx].s*1000; timerSave();
   }
   paintTimer();
 }
 function timerFinish() {
   const ok = T.done > 0, taskId = T.taskId; T.taskId = null;
-  T.running = false; T.paused = false; T.idx = 0;
+  T.running = false; T.paused = false; T.idx = 0; timerSave();
   if (ok) {
     if (taskId) { const t = uget('tasks', []); const k = t.find(x => x.id === taskId); if (k && !k.done) { k.progress = Math.min(100, k.progress + 10); uset('tasks', t); } }
     go('#/felicitaciones/sesion');
@@ -375,6 +392,7 @@ S.timer = () => ({
   setup(el) {
     const q = new URLSearchParams(location.hash.split('?')[1] || '');
     if (q.get('task')) { T.taskId = q.get('task'); history.replaceState(null, '', '#/timer'); }
+    const back = timerRestore(); if (back) toast(back);
     const inp = el.querySelector('#t-min'); if (T.min) inp.value = T.min;
     inp.addEventListener('input', () => {
       inp.value = inp.value.replace(/\D/g, '').slice(0, 3);
@@ -429,7 +447,7 @@ const tasks = () => uget('tasks', []);
 S.metas = ([id]) => {
   const all = tasks();
   if (id) return metaDetail(all.find(t => t.id === id), all);
-  const done = all.filter(t => t.done), prog = all.filter(t => !t.done).sort((a, b) => a.date.localeCompare(b.date));
+  const done = all.filter(t => t.done), prog = all.filter(t => !t.done).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const feat = prog[0];
   const chip = t => `<li><a class="chip" href="#/metas/${t.id}"><span class="chip__name">${esc(t.title)}</span><span class="chip__date">${shortDate(t.date)}</span></a></li>`;
   const group = (list, e, label) => `<section class="prior" aria-label="${label}"><h2 class="prior__h">${semaforo(e)}<span>${label} <small>${list.length}</small></span></h2><ul class="chips">${list.map(chip).join('')}</ul></section>`;
@@ -471,7 +489,7 @@ function calGrid() {
   return h;
 }
 function calAgenda() {
-  const c = calState(), list = events().filter(e => e.date === c.sel).sort((a, b) => a.start.localeCompare(b.start));
+  const c = calState(), list = events().filter(e => e.date === c.sel).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
   const body = list.length
     ? `<ul class="agenda" style="margin-bottom:14px">${list.map(e => `<li style="background:var(--cobre-deep);border-color:var(--cobre);color:var(--cal)"><time datetime="${e.start}" style="color:var(--mandarina)">${e.start}</time><span style="flex:1">${esc(e.name)}</span><button type="button" class="icon-btn" style="color:var(--cal)" data-action="ask-del-event" data-id="${e.id}" aria-label="Eliminar ${esc(e.name)}">${icon('delete')}</button></li>`).join('')}</ul>`
     : `<p class="agenda__empty" style="margin-bottom:14px">No hay eventos este día</p>`;
@@ -531,7 +549,7 @@ S['evento/hora'] = ([date]) => {
 S['evento/nuevo'] = () => {
   if (!draft || !draft.start) return {redirect:'#/calendario'};
   const [h, m] = draft.start.split(':').map(Number);
-  draft.end = `${pad((h + 1) % 24)}:${pad(m)}`; draft.sameDay = true; draft.dayBefore = false;
+  draft.end = `${pad((h + 1) % 24)}:${pad(m)}`; draft.sameDay = false; draft.dayBefore = false;
   return {
     bare:true,
     html:`<main class="screen" id="contenido" tabindex="-1" style="display:flex;flex-direction:column;padding-top:36px"><h1 class="sr-only">Nuevo evento</h1>
@@ -540,8 +558,8 @@ S['evento/nuevo'] = () => {
     <div class="line-row"><span class="h-sub">Inicio</span><span style="display:flex;gap:12px;align-items:center"><span>${dayLabel(draft.date)}</span><input type="time" id="t-start" value="${draft.start}" aria-label="Hora de inicio"></span></div>
     <div class="line-row"><span class="h-sub">Fin</span><input type="time" id="t-end" value="${draft.end}" aria-label="Hora de fin"></div>
     <div class="stack stack--s" style="margin-top:28px">
-      <div class="switch-row"><span id="al1">Avisarme ese día</span><button type="button" class="switch" role="switch" aria-checked="true" aria-labelledby="al1" data-action="alarm" data-k="sameDay"></button></div>
-      <div class="switch-row"><span id="al2">Avisarme el día anterior</span><button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="al2" data-action="alarm" data-k="dayBefore"></button></div></div>
+      <div class="switch-row"><span id="al1">Avisarme ese día · Próximamente</span><button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="al1" disabled></button></div>
+      <div class="switch-row"><span id="al2">Avisarme el día anterior · Próximamente</span><button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="al2" disabled></button></div></div>
     <p class="form-error" id="err" role="alert" style="margin-top:12px"></p>
     <div class="actions-bar"><button type="button" data-action="goto" data-to="#/calendario">Cancelar</button><button type="button" data-action="save-event">Guardar</button></div></main>`
   };
@@ -549,7 +567,7 @@ S['evento/nuevo'] = () => {
 S['evento/confirmado'] = ([id]) => {
   const e = events().find(x => x.id === id);
   if (!e) return {redirect:'#/calendario'};
-  const [, m, d] = e.date.split('-').map(Number), hasAlarm = e.alarm.sameDay || e.alarm.dayBefore;
+  const [, m, d] = e.date.split('-').map(Number), hasAlarm = false; // las alarmas todavía no suenan: no prometerlas
   return {
     nav:{left:NAV.notes}, title:'',
     html:`<main class="screen screen--center" id="contenido" tabindex="-1"><section class="card card--modal center"><h1 class="h-sub" style="font-family:var(--font-body);font-weight:400;font-size:17px">${hasAlarm ? 'Te avisamos el' : 'Evento guardado para'}</h1><p style="display:flex;align-items:center;justify-content:center;gap:12px;font:400 30px/1 var(--font-title)">${hasAlarm ? icon('notifications_fill','i--l') : ''}<span>${d}/${m}<br>${e.start.replace(':','')}HS</span></p><p class="h-title" style="text-transform:uppercase">${esc(e.name)}</p></section></main>`
@@ -561,9 +579,9 @@ const joined = () => uget('groups', []);
 S.grupos = () => ({
   intro:'foro', back:'#/menu', title:'Grupos', nav:{},
   html:`<main class="screen screen--flush" id="contenido" tabindex="-1"><h2 class="sr-only">Buscá tu grupo</h2>
-  <form class="search" role="search" onsubmit="return false"><div class="pill-input"><input id="q" type="search" placeholder="Buscar materia" aria-label="Buscar grupos por materia" autocomplete="off"></div></form>
+  <form class="search" role="search"><div class="pill-input"><input id="q" type="search" placeholder="Buscar materia" aria-label="Buscar grupos por materia" autocomplete="off"></div></form>
   <div class="group-list" id="glist" aria-live="polite">${groupList('')}</div></main>`,
-  setup(el) { el.querySelector('#q').addEventListener('input', e => { el.querySelector('#glist').innerHTML = groupList(e.target.value); }); }
+  setup(el) { el.querySelector('.search').addEventListener('submit', e => e.preventDefault()); el.querySelector('#q').addEventListener('input', e => { el.querySelector('#glist').innerHTML = groupList(e.target.value); }); }
 });
 function groupList(q) {
   const list = SAMPLE_GROUPS.filter(g => norm(g.name).includes(norm(q.trim())));
@@ -835,7 +853,8 @@ function parseKml(text) {
 function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); }); }
 async function loadKml() {
   let places;
-  try { const r = await fetch('lugares.kml', {cache:'no-cache'}); if (!r.ok) return; places = parseKml(await r.text()); } catch (e) { return; }
+  const mapFail = () => { const h = document.getElementById('map-host'); if (h) h.innerHTML = '<section class="card card--modal center" style="margin:24px 20px"><h2 class="h-sub" style="font-size:22px">No pudimos cargar los lugares</h2><p>Revisá tu conexión y volvé a entrar a esta pantalla.</p></section>'; };
+  try { const r = await fetch('lugares.kml', {cache:'no-cache'}); if (!r.ok) { mapFail(); return; } places = parseKml(await r.text()); } catch (e) { mapFail(); return; }
   const host = document.getElementById('map-host'); if (!host || !places.length) return;
   let leafletOk = true;
   try {
@@ -857,7 +876,7 @@ async function loadKml() {
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>', maxZoom:19}).addTo(map);
     L.control.attribution({prefix:false, position:'bottomright'}).addTo(map);
     layers = places.map(p => L.marker(p.pts[0], {icon:L.divIcon({className:'', html:`<div class="pin pin--${p.cat.startsWith('Caf') ? 'cafe' : p.cat.includes('nacionales') ? 'nac' : 'mun'}"></div>`, iconSize:[26, 26], iconAnchor:[13, 26]}), title:p.name}).bindPopup(`<strong>${esc(p.name)}</strong><br>${esc(p.address)}`));
-  } else { document.getElementById('map').hidden = true; }
+  } else { document.getElementById('map').hidden = true; host.querySelector('.map-note').textContent = 'No pudimos cargar el mapa. Podés ver los lugares en la lista y tocar «Cómo llegar».'; }
   const draw = () => {
     const shown = places.map((p, i) => ({p, i})).filter(x => cat === 'Todos' || x.p.cat === cat);
     document.getElementById('map-list').innerHTML = shown.map(({p, i}) => `<li class="place"><div class="place__top"><span class="place__cat">${esc(p.cat)}</span></div><h2>${esc(p.name)}</h2><p class="place__addr">${esc(p.address)}</p><p class="place__detail">${esc(p.detail)}</p><div class="place__acts"><a class="btn btn--cal" href="${GMAPS(p.address || p.name)}" target="_blank" rel="noopener">Cómo llegar</a>${map ? `<button type="button" class="btn btn--ghost" data-ver="${i}">Ver en el mapa</button>` : ''}</div></li>`).join('');
@@ -905,7 +924,7 @@ const actions = {
     if (!T.running) { if (!T.min) { toast('Escribí cuántos minutos vas a estudiar.'); return; } timerStart(); }
     else if (T.paused) { T.paused = false; T.endAt = Date.now() + T.left*1000; }
     else { T.left = timerLeft(); T.paused = true; }
-    paintTimer();
+    timerSave(); paintTimer();
   },
   't-second': () => { if (T.running) timerFinish(); },
   'del-task': b => openSheet(`<h2 class="h-sub" style="font-size:20px;margin-bottom:6px">¿Eliminar esta prioridad?</h2><p style="margin-bottom:16px">No se puede deshacer.</p><div class="stack"><button class="btn btn--block" data-action="del-task-ok" data-id="${b.dataset.id}">Eliminar</button><button class="btn btn--block btn--dark" data-action="close-sheet">Cancelar</button></div>`, {label:'Eliminar prioridad', free:true}),
@@ -918,11 +937,14 @@ const actions = {
   'pick-hour': b => { document.querySelectorAll('.hour').forEach(x => x.setAttribute('aria-pressed', x === b)); draft.start = b.dataset.h; if (draft.sync) { draft.sync(); const i = document.querySelector('#f-name input'); if (i) i.focus({preventScroll:true}); } },
   'alarm': b => { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); draft[b.dataset.k] = on; },
   'save-event': () => {
+    if (!draft) return; // el segundo toque llega con el borrador ya guardado
     const name = document.getElementById('ev-name').value.trim(), st = document.getElementById('t-start').value, en = document.getElementById('t-end').value, err = document.getElementById('err');
     if (!name) { err.textContent = 'Ponele un nombre al evento.'; return; }
     if (!st || !en || en <= st) { err.textContent = 'La hora de fin tiene que ser después de la de inicio.'; return; }
     const e = {id:uid(), name, date:draft.date, start:st, end:en, alarm:{sameDay:draft.sameDay, dayBefore:draft.dayBefore}};
-    const list = events(); list.push(e); uset('events', list);
+    const list = events();
+    if (list.some(x => x.name === name && x.date === draft.date && x.start === st)) { err.textContent = 'Ya cargaste esa fecha con el mismo nombre y horario.'; return; }
+    list.push(e); uset('events', list);
     const t = tasks(); t.push({id:e.id, title:name, date:draft.date, progress:0, done:false}); uset('tasks', t);
     draft = null; go('#/evento/confirmado/' + e.id);
   },
@@ -976,6 +998,7 @@ function doRender() {
   let key = parts[0] || 'inicio', args = parts.slice(1);
   if (parts.length > 1 && S[parts[0] + '/' + parts[1]]) { key = parts[0] + '/' + parts[1]; args = parts.slice(2); }
   if (!S[key]) { key = 'notfound'; args = []; }
+  if (session() && !me()) store.del('session'); // cuenta borrada o datos viejos: cerrar la sesión
   const logged = !!session();
   if (!logged && !PUBLIC.includes(key)) { return go('#/login'); }
   if (logged && (key === 'login' || key === 'registro')) { return go('#/menu'); }

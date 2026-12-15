@@ -1,0 +1,542 @@
+openapi: 3.0.3
+info:
+  title: Nova API
+  version: 0.1.0
+  description: |
+    Contrato propuesto para el backend de Nova. Sale de los datos que hoy guarda el front en `localStorage`
+    (`app.js`) y de los puntos marcados `TODO(backend)`. Nada de esto está implementado: es lo que el servidor
+    tiene que ofrecer para reemplazar al navegador.
+
+    Reglas que valen para todos los endpoints (ver `SECURITY.md` y `BACKEND-JAVA.md`):
+    - Cada recurso pertenece a una cuenta. El servidor filtra por dueño en cada consulta y responde 404 si el
+      recurso no es de quien lo pide (control 7).
+    - Las listas se paginan y tienen un tope de resultados (control 17).
+    - Los errores son genéricos y no muestran detalles internos (control 19).
+    - Los cuerpos aceptan solo los campos del esquema; cualquier otro se rechaza (control 8).
+    - Los intentos de ingreso y de registro tienen límite (controles 11 y 12).
+
+    El chat de estudio no figura acá: el front todavía no guarda mensajes y su diseño (tiempo real, moderación)
+    queda para una segunda etapa.
+servers:
+  - url: /api/v1
+tags:
+  - name: Cuenta
+  - name: Plan
+  - name: Grupos
+  - name: Apuntes
+security:
+  - sessionCookie: []
+    csrfHeader: []
+paths:
+  /auth/register:
+    post:
+      tags: [Cuenta]
+      summary: Crear cuenta
+      description: Exige consentimiento explícito a la política de privacidad. La contraseña se guarda con Argon2.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201": { description: Cuenta creada y sesión iniciada, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { description: El mail ya tiene una cuenta, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/login:
+    post:
+      tags: [Cuenta]
+      summary: Iniciar sesión
+      description: El error no distingue entre mail inexistente y contraseña incorrecta.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200": { description: Sesión iniciada, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/logout:
+    post:
+      tags: [Cuenta]
+      summary: Cerrar sesión
+      responses:
+        "204": { description: Sesión cerrada }
+  /me:
+    get:
+      tags: [Cuenta]
+      summary: Datos de la cuenta
+      responses:
+        "200": { description: Cuenta y perfil, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    patch:
+      tags: [Cuenta]
+      summary: Actualizar el perfil
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Profile" }
+      responses:
+        "200": { description: Perfil actualizado, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    delete:
+      tags: [Cuenta]
+      summary: Borrar la cuenta y todos sus datos
+      description: Reemplaza el borrado local de Perfil (`TODO(backend)` en `app.js`). Derecho de supresión, Ley 25.326.
+      responses:
+        "204": { description: Cuenta y datos borrados }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /tasks:
+    get:
+      tags: [Plan]
+      summary: Prioridades de la semana
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/TaskPage" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Plan]
+      summary: Crear una prioridad
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskInput" }
+      responses:
+        "201": { description: Creada, content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /tasks/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    patch:
+      tags: [Plan]
+      summary: Actualizar avance o marcar como hecha
+      description: La sesión de estudio completada suma 10 puntos de avance a la prioridad asociada.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskInput" }
+      responses:
+        "200": { description: Actualizada, content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Plan]
+      summary: Eliminar una prioridad
+      responses:
+        "204": { description: Eliminada }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /events:
+    get:
+      tags: [Plan]
+      summary: Fechas importantes (exámenes y entregas)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/EventPage" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Plan]
+      summary: Crear una fecha importante
+      description: Crea también la prioridad asociada, como hace hoy el front.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventInput" }
+      responses:
+        "201": { description: Creada, content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /events/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    delete:
+      tags: [Plan]
+      summary: Eliminar una fecha
+      responses:
+        "204": { description: Eliminada }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /goals:
+    get:
+      tags: [Plan]
+      summary: Metas
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/GoalPage" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Plan]
+      summary: Crear una meta
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GoalInput" }
+      responses:
+        "201": { description: Creada, content: { application/json: { schema: { $ref: "#/components/schemas/Goal" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /groups:
+    get:
+      tags: [Grupos]
+      summary: Grupos de estudio disponibles
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/GroupPage" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /groups/{id}/join:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      tags: [Grupos]
+      summary: Sumarse a un grupo
+      responses:
+        "204": { description: Te uniste }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /groups/{id}/avisos:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      tags: [Grupos]
+      summary: Avisos de fechas del grupo
+      description: Solo para integrantes. Reemplaza `SAMPLE_GROUPS` y los avisos de ejemplo (`TODO(backend)`).
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/AvisoPage" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /groups/{id}/questions:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      tags: [Grupos]
+      summary: Preguntas del foro del grupo
+      description: Solo para integrantes. Reemplaza `SAMPLE_QUESTIONS` (`TODO(backend)`).
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/QuestionPage" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Grupos]
+      summary: Publicar una pregunta
+      description: El texto se limpia y se escapa en el servidor. Falta definir cómo se reporta y se bloquea (pendiente antes de abrir el foro).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QuestionInput" }
+      responses:
+        "201": { description: Publicada, content: { application/json: { schema: { $ref: "#/components/schemas/Question" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /groups/{id}/notes:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      tags: [Apuntes]
+      summary: Apuntes de la comunidad del grupo
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/NotePage" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Apuntes]
+      summary: Compartir un apunte en el grupo
+      description: |
+        Sube el archivo por `multipart/form-data`. El servidor valida tipo, extensión, tamaño y firma, y lo
+        escanea antes de publicarlo (controles 9 y 16). Mientras el escaneo no termina, el apunte queda pendiente.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "202": { description: Recibido y en escaneo, content: { application/json: { schema: { $ref: "#/components/schemas/Note" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { description: El archivo supera el tamaño permitido, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "415": { description: Tipo de archivo no permitido, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /notes:
+    get:
+      tags: [Apuntes]
+      summary: Mis apuntes
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Lista paginada, content: { application/json: { schema: { $ref: "#/components/schemas/NotePage" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Apuntes]
+      summary: Guardar un apunte propio
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "202": { description: Recibido y en escaneo, content: { application/json: { schema: { $ref: "#/components/schemas/Note" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { description: El archivo supera el tamaño permitido, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "415": { description: Tipo de archivo no permitido, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /notes/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      tags: [Apuntes]
+      summary: Descargar un apunte
+      description: "Responde con `Content-Disposition: attachment` y `X-Content-Type-Options: nosniff`."
+      responses:
+        "200": { description: Archivo, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Apuntes]
+      summary: Eliminar un apunte
+      responses:
+        "204": { description: Eliminado }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-nova-session
+      description: Cookie de sesión HttpOnly, Secure y SameSite=Lax.
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Obligatorio en POST, PATCH y DELETE.
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 200 }
+  responses:
+    BadRequest:
+      description: Datos inválidos
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unauthorized:
+      description: Sin sesión o credenciales incorrectas
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: No existe o no pertenece a quien lo pide
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    TooManyRequests:
+      description: Demasiados intentos
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string, description: "Mensaje genérico, sin detalles internos." }
+    Page:
+      type: object
+      properties:
+        nextCursor: { type: string, nullable: true }
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, consent]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+        consent: { type: boolean, description: Debe ser true. }
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, maxLength: 128 }
+    Profile:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 60 }
+        surname: { type: string, maxLength: 60 }
+        age: { type: integer, minimum: 16, maximum: 99 }
+        career: { type: string, maxLength: 120 }
+        university: { type: string, maxLength: 120 }
+        city: { type: string, maxLength: 80 }
+        photoUrl: { type: string, nullable: true, description: "URL de una imagen ya validada (jpg, png o webp, hasta 8 MB)." }
+    Me:
+      type: object
+      properties:
+        id: { type: string }
+        email: { type: string, format: email }
+        onboarded: { type: boolean }
+        profile: { $ref: "#/components/schemas/Profile" }
+    TaskInput:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, maxLength: 120 }
+        date: { type: string, format: date }
+        progress: { type: integer, minimum: 0, maximum: 100 }
+        done: { type: boolean }
+    Task:
+      allOf:
+        - $ref: "#/components/schemas/TaskInput"
+        - type: object
+          properties:
+            id: { type: string }
+    TaskPage:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Task" } }
+    EventInput:
+      type: object
+      additionalProperties: false
+      required: [name, date, start, end]
+      properties:
+        name: { type: string, maxLength: 120 }
+        date: { type: string, format: date }
+        start: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        end: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: Posterior a `start`. }
+        alarm:
+          type: object
+          additionalProperties: false
+          properties:
+            sameDay: { type: boolean }
+            dayBefore: { type: boolean }
+    Event:
+      allOf:
+        - $ref: "#/components/schemas/EventInput"
+        - type: object
+          properties:
+            id: { type: string }
+    EventPage:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Event" } }
+    GoalInput:
+      type: object
+      additionalProperties: false
+      required: [name, date, start, endDate, end]
+      properties:
+        name: { type: string, maxLength: 120 }
+        date: { type: string, format: date, description: Fecha de inicio. }
+        start: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        endDate: { type: string, format: date, description: "Fecha de fin, igual o posterior al inicio." }
+        end: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+    Goal:
+      allOf:
+        - $ref: "#/components/schemas/GoalInput"
+        - type: object
+          properties:
+            id: { type: string }
+    GoalPage:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Goal" } }
+    Group:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sub: { type: string, description: Facultad y universidad. }
+        joined: { type: boolean }
+    GroupPage:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Group" } }
+    Aviso:
+      type: object
+      properties:
+        id: { type: string }
+        text: { type: string }
+    AvisoPage:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Aviso" } }
+    QuestionInput:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, maxLength: 300 }
+        noteId: { type: string, description: Apunte propio que se comparte junto con la pregunta. }
+    Question:
+      type: object
+      properties:
+        id: { type: string }
+        author: { type: string }
+        avatar: { type: integer, minimum: 1, maximum: 3 }
+        text: { type: string }
+        note: { type: string, nullable: true }
+        stars: { type: integer, minimum: 0 }
+        mine: { type: boolean, description: Lo calcula el servidor según la sesión. }
+    QuestionPage:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Question" } }
+    Note:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, maxLength: 120 }
+        sizeKb: { type: integer }
+        author: { type: string }
+        status: { type: string, enum: [pending_scan, published, rejected] }
+    NotePage:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Note" } }

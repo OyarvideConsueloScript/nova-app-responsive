@@ -181,6 +181,7 @@ img{display:block;max-width:100%}
 .switch[aria-checked="true"]{background:var(--cobre);border-color:var(--mandarina)}
 .switch[aria-checked="true"]::after{transform:translateX(24px);background:var(--mandarina);border-color:var(--mandarina)}
 .switch:hover{border-color:var(--cal)}
+.switch:disabled{cursor:not-allowed}
 .switch-row{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:52px}
 
 /* ---------- Logo, splash y auth ---------- */
