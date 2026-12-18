@@ -8,7 +8,7 @@ Qué se puede hacer: registrarse, armar un plan de estudio con metas, estudiar c
 
 ## Probarlo online
 
-**https://oyarvideconsueloscript.github.io/nova-app-responsive/**
+**https://oyarvideconsueloscript.github.io/nova.app/**
 
 Se publica con GitHub Pages y no hay que instalar nada. Funciona en celular, tablet y computadora: la app detecta el dispositivo al abrir y se adapta sola.
 
